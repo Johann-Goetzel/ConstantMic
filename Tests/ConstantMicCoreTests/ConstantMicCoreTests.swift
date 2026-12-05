@@ -317,4 +317,43 @@ struct ProcessIdentityResolverTests {
         #expect(clients.count == 1)
         #expect(clients[0].displayName == "LoopA")
     }
+
+    @Test("Resolves enclosing .app bundle path for background helpers and menu-bar apps")
+    func resolvesEnclosingAppPath() {
+        #expect(
+            ProcessIdentityResolver.enclosingAppPath(
+                from: "/Applications/SoundDesk.app/Contents/MacOS/SoundDesk"
+            ) == "/Applications/SoundDesk.app"
+        )
+        #expect(
+            ProcessIdentityResolver.enclosingAppPath(
+                from: "/Applications/Example.app/Contents/Library/LoginItems/ExampleHelper.app/Contents/MacOS/ExampleHelper"
+            ) == "/Applications/Example.app"
+        )
+        #expect(
+            ProcessIdentityResolver.enclosingAppPath(from: "/usr/sbin/corespeechd") == nil
+        )
+
+        let lookup = FakeLookup(table: [
+            800: ProcessMetadata(
+                pid: 800,
+                parentPID: 1,
+                localizedName: nil,
+                executableName: "SoundDeskHelper",
+                executablePath: "/Applications/SoundDesk.app/Contents/Library/LoginItems/SoundDeskHelper.app/Contents/MacOS/SoundDeskHelper",
+                bundleIdentifier: "com.example.sounddesk.helper",
+                isRegularGUIApp: false
+            )
+        ])
+
+        let resolver = ProcessIdentityResolver(lookup: lookup)
+        let clients = resolver.resolve(
+            inputs: [RawAudioProcessInput(pid: 800, bundleID: "com.example.sounddesk.helper", deviceNames: ["iPhone Microphone"])],
+            excludingPID: 999
+        )
+        #expect(clients.count == 1)
+        #expect(clients[0].displayName == "SoundDesk")
+        #expect(clients[0].iconAppPath == "/Applications/SoundDesk.app")
+        #expect(!clients[0].isSystemService)
+    }
 }

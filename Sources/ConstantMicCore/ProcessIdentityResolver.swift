@@ -12,6 +12,7 @@ public struct ActiveMicClient: Identifiable, Hashable, Sendable {
     public let isSystemService: Bool
     public let iconPID: pid_t?
     public let iconBundleIdentifier: String?
+    public let iconAppPath: String?
 
     public init(
         id: String,
@@ -21,7 +22,8 @@ public struct ActiveMicClient: Identifiable, Hashable, Sendable {
         deviceNames: [String],
         isSystemService: Bool,
         iconPID: pid_t?,
-        iconBundleIdentifier: String?
+        iconBundleIdentifier: String?,
+        iconAppPath: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -31,6 +33,7 @@ public struct ActiveMicClient: Identifiable, Hashable, Sendable {
         self.isSystemService = isSystemService
         self.iconPID = iconPID
         self.iconBundleIdentifier = iconBundleIdentifier
+        self.iconAppPath = iconAppPath
     }
 }
 
@@ -53,6 +56,7 @@ public struct ProcessMetadata: Hashable, Sendable {
     public let parentPID: pid_t?
     public let localizedName: String?
     public let executableName: String?
+    public let executablePath: String?
     public let bundleIdentifier: String?
     public let isRegularGUIApp: Bool
 
@@ -61,6 +65,7 @@ public struct ProcessMetadata: Hashable, Sendable {
         parentPID: pid_t?,
         localizedName: String?,
         executableName: String?,
+        executablePath: String? = nil,
         bundleIdentifier: String?,
         isRegularGUIApp: Bool
     ) {
@@ -68,6 +73,7 @@ public struct ProcessMetadata: Hashable, Sendable {
         self.parentPID = parentPID
         self.localizedName = localizedName
         self.executableName = executableName
+        self.executablePath = executablePath
         self.bundleIdentifier = bundleIdentifier
         self.isRegularGUIApp = isRegularGUIApp
     }
@@ -87,8 +93,9 @@ public struct SystemProcessLookup: ProcessLookup {
         let runningApp = NSRunningApplication(processIdentifier: pid)
         let parentPID = readParentPID(pid)
         let executableName = readExecutableName(pid)
+        let executablePath = readExecutablePath(pid)
 
-        if runningApp == nil && parentPID == nil && executableName == nil {
+        if runningApp == nil && parentPID == nil && executableName == nil && executablePath == nil {
             return nil
         }
 
@@ -97,6 +104,7 @@ public struct SystemProcessLookup: ProcessLookup {
             parentPID: parentPID,
             localizedName: runningApp?.localizedName,
             executableName: executableName,
+            executablePath: executablePath,
             bundleIdentifier: runningApp?.bundleIdentifier,
             isRegularGUIApp: runningApp?.activationPolicy == .regular
         )
@@ -121,6 +129,17 @@ public struct SystemProcessLookup: ProcessLookup {
             }
         }
         return nil
+    }
+
+    private func readExecutablePath(_ pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return nil }
+        let bytes = buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }
+        guard let path = String(bytes: bytes, encoding: .utf8), !path.isEmpty else {
+            return nil
+        }
+        return path
     }
 }
 
@@ -150,6 +169,7 @@ public struct ProcessIdentityResolver: Sendable {
             var isSystemService: Bool
             var iconPID: pid_t?
             var iconBundleIdentifier: String?
+            var iconAppPath: String?
         }
 
         var buckets: [String: GroupingBucket] = [:]
@@ -174,6 +194,9 @@ public struct ProcessIdentityResolver: Sendable {
                 if existing.iconBundleIdentifier == nil {
                     existing.iconBundleIdentifier = resolved.iconBundleIdentifier
                 }
+                if existing.iconAppPath == nil {
+                    existing.iconAppPath = resolved.iconAppPath
+                }
                 buckets[resolved.id] = existing
             } else {
                 buckets[resolved.id] = GroupingBucket(
@@ -184,7 +207,8 @@ public struct ProcessIdentityResolver: Sendable {
                     deviceNames: Set(input.deviceNames),
                     isSystemService: resolved.isSystemService,
                     iconPID: resolved.iconPID,
-                    iconBundleIdentifier: resolved.iconBundleIdentifier
+                    iconBundleIdentifier: resolved.iconBundleIdentifier,
+                    iconAppPath: resolved.iconAppPath
                 )
             }
         }
@@ -201,7 +225,8 @@ public struct ProcessIdentityResolver: Sendable {
                     },
                     isSystemService: bucket.isSystemService,
                     iconPID: bucket.iconPID,
-                    iconBundleIdentifier: bucket.iconBundleIdentifier
+                    iconBundleIdentifier: bucket.iconBundleIdentifier,
+                    iconAppPath: bucket.iconAppPath
                 )
             }
             .sorted { lhs, rhs in
@@ -236,15 +261,33 @@ public struct ProcessIdentityResolver: Sendable {
         let isSystemService: Bool
         let iconPID: pid_t?
         let iconBundleIdentifier: String?
+        let iconAppPath: String?
+    }
+
+    /// Extracts the outermost enclosing `.app` bundle path from an executable path
+    /// (e.g. `/Applications/Foo.app/Contents/Library/LoginItems/Helper.app/Contents/MacOS/Helper`
+    /// -> `/Applications/Foo.app`).
+    public static func enclosingAppPath(from executablePath: String) -> String? {
+        let components = (executablePath as NSString).pathComponents
+        var prefix: [String] = []
+        for component in components {
+            prefix.append(component)
+            if component.hasSuffix(".app") {
+                return NSString.path(withComponents: prefix)
+            }
+        }
+        return nil
     }
 
     private func resolveSingle(_ input: RawAudioProcessInput) -> ResolvedIdentity {
         let directMeta = lookup.metadata(for: input.pid)
         let directBundleID = input.bundleID ?? directMeta?.bundleIdentifier
+        let enclosingApp = directMeta?.executablePath.flatMap(Self.enclosingAppPath(from:))
 
         // 1. Check if the process itself or an ancestor is a regular GUI application.
         if let owner = findOwningRegularApp(startingAt: input.pid) {
             let ownerBundleID = owner.bundleIdentifier ?? directBundleID
+            let ownerAppPath = owner.executablePath.flatMap(Self.enclosingAppPath(from:)) ?? enclosingApp
             let name = owner.localizedName
                 ?? owner.executableName
                 ?? ownerBundleID
@@ -256,7 +299,8 @@ public struct ProcessIdentityResolver: Sendable {
                 bundleIdentifier: ownerBundleID,
                 isSystemService: false,
                 iconPID: owner.pid,
-                iconBundleIdentifier: ownerBundleID
+                iconBundleIdentifier: ownerBundleID,
+                iconAppPath: ownerAppPath
             )
         }
 
@@ -268,7 +312,27 @@ public struct ProcessIdentityResolver: Sendable {
             return friendly
         }
 
-        // 3. Check if a known browser/app helper bundle prefix can be trimmed (e.g. com.google.Chrome.helper).
+        // 3. If the process lives inside an `.app` bundle (common for menu-bar apps
+        // and launchd background audio helpers like SoundDesk), attribute it to that `.app`.
+        if let enclosingApp {
+            let appBundle = Bundle(path: enclosingApp)
+            let bundleID = appBundle?.bundleIdentifier ?? directBundleID
+            let bundleDisplayName = (appBundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (appBundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? URL(fileURLWithPath: enclosingApp).deletingPathExtension().lastPathComponent
+            let name = cleanHelperDisplayName(bundleDisplayName)
+            return ResolvedIdentity(
+                id: bundleID ?? "app:\(enclosingApp)",
+                displayName: name,
+                bundleIdentifier: bundleID,
+                isSystemService: false,
+                iconPID: input.pid,
+                iconBundleIdentifier: bundleID,
+                iconAppPath: enclosingApp
+            )
+        }
+
+        // 4. Check if a known browser/app helper bundle prefix can be trimmed (e.g. com.google.Chrome.helper).
         if let directBundleID, let parentBundleID = stripHelperSuffix(from: directBundleID) {
             return ResolvedIdentity(
                 id: parentBundleID,
@@ -278,11 +342,12 @@ public struct ProcessIdentityResolver: Sendable {
                 bundleIdentifier: parentBundleID,
                 isSystemService: false,
                 iconPID: input.pid,
-                iconBundleIdentifier: parentBundleID
+                iconBundleIdentifier: parentBundleID,
+                iconAppPath: nil
             )
         }
 
-        // 4. Fallback to localized name, executable name, bundle ID, or PID.
+        // 5. Fallback to localized name, executable name, bundle ID, or PID.
         let fallbackName = cleanHelperDisplayName(
             directMeta?.localizedName
                 ?? directMeta?.executableName
@@ -297,7 +362,8 @@ public struct ProcessIdentityResolver: Sendable {
             bundleIdentifier: directBundleID,
             isSystemService: isAppleDaemon,
             iconPID: input.pid,
-            iconBundleIdentifier: directBundleID
+            iconBundleIdentifier: directBundleID,
+            iconAppPath: nil
         )
     }
 
@@ -330,7 +396,8 @@ public struct ProcessIdentityResolver: Sendable {
                 bundleIdentifier: "com.apple.Safari",
                 isSystemService: false,
                 iconPID: nil,
-                iconBundleIdentifier: "com.apple.Safari"
+                iconBundleIdentifier: "com.apple.Safari",
+                iconAppPath: nil
             )
         }
 
@@ -348,7 +415,8 @@ public struct ProcessIdentityResolver: Sendable {
                 bundleIdentifier: bundleID,
                 isSystemService: true,
                 iconPID: nil,
-                iconBundleIdentifier: "com.apple.Siri"
+                iconBundleIdentifier: "com.apple.Siri",
+                iconAppPath: nil
             )
         }
 
@@ -363,7 +431,8 @@ public struct ProcessIdentityResolver: Sendable {
                 bundleIdentifier: "com.apple.FaceTime",
                 isSystemService: false,
                 iconPID: nil,
-                iconBundleIdentifier: "com.apple.FaceTime"
+                iconBundleIdentifier: "com.apple.FaceTime",
+                iconAppPath: nil
             )
         }
 
@@ -378,7 +447,8 @@ public struct ProcessIdentityResolver: Sendable {
                 bundleIdentifier: "com.apple.systempreferences",
                 isSystemService: false,
                 iconPID: nil,
-                iconBundleIdentifier: "com.apple.systempreferences"
+                iconBundleIdentifier: "com.apple.systempreferences",
+                iconAppPath: nil
             )
         }
 

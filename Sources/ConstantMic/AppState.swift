@@ -281,17 +281,21 @@ final class AppState {
     }
 
     func appIcon(for client: ActiveMicClient) -> NSImage {
-        if let pid = client.iconPID,
-           let runningApp = NSRunningApplication(processIdentifier: pid),
-           let icon = runningApp.icon
-        {
-            return icon
+        if let appPath = client.iconAppPath, FileManager.default.fileExists(atPath: appPath) {
+            return NSWorkspace.shared.icon(forFile: appPath)
         }
 
         if let bundleID = client.iconBundleIdentifier,
            let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
         {
             return NSWorkspace.shared.icon(forFile: appURL.path)
+        }
+
+        if let pid = client.iconPID,
+           let runningApp = NSRunningApplication(processIdentifier: pid),
+           let icon = runningApp.icon
+        {
+            return icon
         }
 
         let symbolName = client.isSystemService ? "waveform.circle.fill" : "app.fill"

@@ -103,7 +103,7 @@ cp .env.local.example .env.local
 ## Project Structure
 
 - `Sources/ConstantMicCore/` — CoreAudio HAL keep-alive engine, Continuity device selection policy, exponential reconnect backoff, and process-level microphone usage monitor.
-- `Sources/ConstantMic/` — SwiftUI `MenuBarExtra` app, Retina colored menu bar indicator renderer, and Launch at Login integration.
+- `Sources/ConstantMic/` — Native `NSStatusItem` + `NSPopover` menu bar controller hosting SwiftUI views, Retina colored menu bar indicator renderer, and Launch at Login integration.
 - `Tests/ConstantMicCoreTests/` — Swift Testing suite covering device selection, backoff behavior, and helper-process resolution.
 - `scripts/build-app.sh` & `scripts/generate-icon.swift` — Builds a signed `ConstantMic.app` bundle with a generated macOS `.icns` icon.
 
