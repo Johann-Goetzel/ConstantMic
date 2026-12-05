@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+# Load optional gitignored local signing/bundle overrides
+if [[ -f "$ROOT_DIR/.env.local" ]]; then
+  # shellcheck disable=SC1091
+  source "$ROOT_DIR/.env.local"
+fi
+
+APP_NAME="ConstantMic"
+BUNDLE_ID="${BUNDLE_ID:-com.constantmic.app}"
+VERSION="${VERSION:-0.1.0}"
+BUILD_NUMBER="${BUILD_NUMBER:-1}"
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+INSTALL_TO_APPS=false
+
+for arg in "$@"; do
+  case "$arg" in
+    --install)
+      INSTALL_TO_APPS=true
+      ;;
+    --no-install)
+      INSTALL_TO_APPS=false
+      ;;
+    *)
+      echo "Unknown argument: $arg" >&2
+      echo "Usage: $0 [--install | --no-install]" >&2
+      exit 1
+      ;;
+  esac
+done
+
+# Optional extra flags passed to `swift build` (e.g. --disable-sandbox in sandboxed CI)
+SWIFT_BUILD_FLAGS_ARRAY=()
+if [[ -n "${SWIFT_BUILD_FLAGS:-}" ]]; then
+  # shellcheck disable=SC2206
+  SWIFT_BUILD_FLAGS_ARRAY=(${SWIFT_BUILD_FLAGS})
+fi
+
+echo "==> Building $APP_NAME (release)..."
+swift build -c release "${SWIFT_BUILD_FLAGS_ARRAY[@]}"
+
+BIN_DIR="$(swift build -c release "${SWIFT_BUILD_FLAGS_ARRAY[@]}" --show-bin-path)"
+EXECUTABLE="$BIN_DIR/$APP_NAME"
+
+if [[ ! -f "$EXECUTABLE" ]]; then
+  echo "Error: compiled executable not found at $EXECUTABLE" >&2
+  exit 1
+fi
+
+APP_BUNDLE="$ROOT_DIR/build/$APP_NAME.app"
+CONTENTS_DIR="$APP_BUNDLE/Contents"
+MACOS_DIR="$CONTENTS_DIR/MacOS"
+RESOURCES_DIR="$CONTENTS_DIR/Resources"
+
+rm -rf "$APP_BUNDLE"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+
+cp "$EXECUTABLE" "$MACOS_DIR/$APP_NAME"
+chmod +x "$MACOS_DIR/$APP_NAME"
+
+echo "==> Generating app icon..."
+swift "$ROOT_DIR/scripts/generate-icon.swift" "$RESOURCES_DIR/AppIcon.icns"
+
+cat > "$CONTENTS_DIR/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>${APP_NAME}</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>${BUNDLE_ID}</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>${APP_NAME}</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${VERSION}</string>
+    <key>CFBundleVersion</key>
+    <string>${BUILD_NUMBER}</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.2</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>ConstantMic opens a silent, discarded CoreAudio input stream solely to keep your Continuity Camera iPhone microphone awake and eliminate startup lag. No audio is ever recorded, analyzed, or transmitted.</string>
+</dict>
+</plist>
+EOF
+
+echo "==> Signing $APP_BUNDLE (identity: $SIGN_IDENTITY)..."
+codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+
+echo "==> Built: $APP_BUNDLE"
+
+if [[ "$INSTALL_TO_APPS" == true ]]; then
+  DEST="/Applications/$APP_NAME.app"
+  echo "==> Installing to $DEST..."
+  rm -rf "$DEST"
+  cp -R "$APP_BUNDLE" "$DEST"
+  echo "==> Installed: $DEST"
+fi
