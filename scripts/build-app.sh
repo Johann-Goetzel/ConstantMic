@@ -127,8 +127,24 @@ echo "==> Built: $APP_BUNDLE"
 
 if [[ "$INSTALL_TO_APPS" == true ]]; then
   DEST="/Applications/$APP_NAME.app"
+  WAS_RUNNING=false
+  if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
+    WAS_RUNNING=true
+    echo "==> Stopping running $APP_NAME..."
+    pkill -TERM -x "$APP_NAME" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      if ! pgrep -x "$APP_NAME" >/dev/null 2>&1; then
+        break
+      fi
+      sleep 0.2
+    done
+  fi
   echo "==> Installing to $DEST..."
   rm -rf "$DEST"
   cp -R "$APP_BUNDLE" "$DEST"
   echo "==> Installed: $DEST"
+  if [[ "$WAS_RUNNING" == true ]]; then
+    echo "==> Relaunching $APP_NAME..."
+    open "$DEST"
+  fi
 fi
