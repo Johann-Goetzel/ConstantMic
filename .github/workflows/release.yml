@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Tests
+        run: swift test
+
+      - name: Build Universal App Bundle & Archive
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG_NAME#v}"
+          VERSION="$VERSION" ./scripts/build-app.sh --no-install --universal
+
+          ARCHS="$(lipo -archs build/ConstantMic.app/Contents/MacOS/ConstantMic)"
+          echo "Built architectures: $ARCHS"
+          if [[ "$ARCHS" != *"arm64"* || "$ARCHS" != *"x86_64"* ]]; then
+            echo "Error: expected universal binary (arm64 + x86_64), got: $ARCHS" >&2
+            exit 1
+          fi
+
+          codesign --verify --deep --strict build/ConstantMic.app
+
+          mkdir -p dist
+          ARCHIVE="ConstantMic-v${VERSION}-macos-universal.zip"
+          ditto -c -k --sequesterRsrc --keepParent build/ConstantMic.app "dist/$ARCHIVE"
+          (cd dist && shasum -a 256 "$ARCHIVE" > "${ARCHIVE}.sha256")
+
+          cat > dist/release-notes.md <<EOF
+          ## Installation
+
+          1. Download **\`${ARCHIVE}\`**, unzip it, and move **\`ConstantMic.app\`** into **\`/Applications\`**.
+          2. **First launch (macOS Gatekeeper):** Because ConstantMic is an independent open-source app signed ad-hoc rather than notarized with a paid Apple Developer ID, macOS blocks the first launch of downloaded builds:
+             - Try opening \`ConstantMic.app\` once, then go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**; *or*
+             - Run \`xattr -cr /Applications/ConstantMic.app\` in Terminal before launching.
+
+          > **Prefer building locally?** Clone the repo and run \`make install\`—local builds take ~10 seconds and never trigger Gatekeeper quarantine.
+
+          ### SHA-256 Checksum
+          \`\`\`
+          $(cat "dist/${ARCHIVE}.sha256")
+          \`\`\`
+          EOF
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG_NAME" \
+            dist/ConstantMic-*.zip \
+            dist/ConstantMic-*.zip.sha256 \
+            --title "ConstantMic ${TAG_NAME}" \
+            --notes-file dist/release-notes.md \
+            --generate-notes

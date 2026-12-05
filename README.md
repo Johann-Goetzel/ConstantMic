@@ -42,9 +42,21 @@ It has zero third-party dependencies and makes zero network connections.
 ## Requirements
 
 - macOS 14.2 (Sonoma) or newer (required for CoreAudio process-level input tracking)
-- Swift 6 / Xcode command line tools (to build from source)
+- Swift 6 / Xcode Command Line Tools *(only if building from source)*
 
-## Building & Installing
+## Installation
+
+### Option 1: Download Prebuilt App (Universal macOS)
+
+1. Download the latest `ConstantMic-v*-macos-universal.zip` from [**GitHub Releases**](https://github.com/Johann-Goetzel/ConstantMic/releases/latest).
+2. Unzip and move **`ConstantMic.app`** to **`/Applications`**.
+3. **First launch (macOS Gatekeeper):** Because ConstantMic is an independent open-source app signed ad-hoc rather than notarized through a paid Apple Developer account, macOS will block the first launch of a downloaded `.zip`:
+   - Try opening `ConstantMic.app` once, then open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**; *or*
+   - Run `xattr -cr /Applications/ConstantMic.app` in Terminal before opening.
+
+### Option 2: Build from Source (No Gatekeeper Prompt)
+
+Building locally takes ~10 seconds and never triggers macOS quarantine:
 
 ```bash
 # Run unit tests

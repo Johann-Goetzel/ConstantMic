@@ -23,5 +23,5 @@ jobs:
       - name: Run Tests
         run: swift test
 
-      - name: Build App Bundle
-        run: ./scripts/build-app.sh --no-install
+      - name: Build Universal App Bundle
+        run: ./scripts/build-app.sh --no-install --universal

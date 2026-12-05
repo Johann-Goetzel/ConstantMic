@@ -1,4 +1,4 @@
-.PHONY: build test app install run clean
+.PHONY: build test app universal install run clean
 
 build:
 	swift build
@@ -8,6 +8,9 @@ test:
 
 app:
 	./scripts/build-app.sh --no-install
+
+universal:
+	./scripts/build-app.sh --no-install --universal
 
 install:
 	./scripts/build-app.sh --install

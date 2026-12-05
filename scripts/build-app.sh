@@ -16,6 +16,7 @@ VERSION="${VERSION:-0.1.0}"
 BUILD_NUMBER="${BUILD_NUMBER:-1}"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 INSTALL_TO_APPS=false
+UNIVERSAL=false
 
 for arg in "$@"; do
   case "$arg" in
@@ -25,13 +26,21 @@ for arg in "$@"; do
     --no-install)
       INSTALL_TO_APPS=false
       ;;
+    --universal)
+      UNIVERSAL=true
+      ;;
     *)
       echo "Unknown argument: $arg" >&2
-      echo "Usage: $0 [--install | --no-install]" >&2
+      echo "Usage: $0 [--install | --no-install] [--universal]" >&2
       exit 1
       ;;
   esac
 done
+
+ARCH_FLAGS=()
+if [[ "$UNIVERSAL" == true ]]; then
+  ARCH_FLAGS=(--arch arm64 --arch x86_64)
+fi
 
 # Optional extra flags passed to `swift build` (e.g. --disable-sandbox in sandboxed CI)
 SWIFT_BUILD_FLAGS_ARRAY=()
@@ -40,10 +49,19 @@ if [[ -n "${SWIFT_BUILD_FLAGS:-}" ]]; then
   SWIFT_BUILD_FLAGS_ARRAY=(${SWIFT_BUILD_FLAGS})
 fi
 
-echo "==> Building $APP_NAME (release)..."
-swift build -c release ${SWIFT_BUILD_FLAGS_ARRAY[@]+"${SWIFT_BUILD_FLAGS_ARRAY[@]}"}
+if [[ "$UNIVERSAL" == true ]]; then
+  echo "==> Building $APP_NAME (release, universal arm64 + x86_64)..."
+else
+  echo "==> Building $APP_NAME (release)..."
+fi
+swift build -c release \
+  ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} \
+  ${SWIFT_BUILD_FLAGS_ARRAY[@]+"${SWIFT_BUILD_FLAGS_ARRAY[@]}"}
 
-BIN_DIR="$(swift build -c release ${SWIFT_BUILD_FLAGS_ARRAY[@]+"${SWIFT_BUILD_FLAGS_ARRAY[@]}"} --show-bin-path)"
+BIN_DIR="$(swift build -c release \
+  ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} \
+  ${SWIFT_BUILD_FLAGS_ARRAY[@]+"${SWIFT_BUILD_FLAGS_ARRAY[@]}"} \
+  --show-bin-path)"
 EXECUTABLE="$BIN_DIR/$APP_NAME"
 
 if [[ ! -f "$EXECUTABLE" ]]; then
