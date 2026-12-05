@@ -16,6 +16,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+enum ConstantMicEntryPoint {
+    static func main() {
+        let args = CommandLine.arguments
+        if let index = args.firstIndex(of: "--render-screenshots") {
+            let outputDir = (index + 1 < args.count) ? args[index + 1] : "docs/screenshots"
+            MainActor.assumeIsolated {
+                do {
+                    try ScreenshotRenderer.renderAll(to: outputDir)
+                } catch {
+                    fputs("Screenshot rendering failed: \(error.localizedDescription)\n", stderr)
+                    exit(1)
+                }
+            }
+            return
+        }
+
+        ConstantMicApp.main()
+    }
+}
+
 struct ConstantMicApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var appState: AppState

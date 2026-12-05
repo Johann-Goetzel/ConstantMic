@@ -2,6 +2,25 @@
 
 A lightweight native macOS menu bar utility that keeps your **Continuity Camera iPhone microphone** permanently warm—eliminating the 2–5 second connection delay when you start dictating or join a call—while giving you back a real **microphone-in-use privacy indicator** in your menu bar.
 
+<p align="center">
+  <img src="docs/screenshots/menubar-states.png" alt="ConstantMic menu bar icon comparing idle keep-alive state vs. active orange indicator when another app uses the microphone" width="680">
+</p>
+
+<table>
+  <tr>
+    <td align="center"><strong>Idle — Keep-Alive Active</strong></td>
+    <td align="center"><strong>In Use — Other Apps Listening</strong></td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/screenshots/popover-idle.png" alt="ConstantMic menu bar popover when idle and keeping the Continuity Camera iPhone microphone warm" width="360">
+    </td>
+    <td align="center">
+      <img src="docs/screenshots/popover-in-use.png" alt="ConstantMic menu bar popover showing active apps using the microphone" width="360">
+    </td>
+  </tr>
+</table>
+
 ## Why ConstantMic?
 
 When you use your iPhone on a MagSafe stand as a Mac microphone via Continuity Camera, macOS tears down the wireless audio link as soon as no app is recording. The next time you trigger Dictation, push-to-talk, or a meeting, you have to wait seconds for the link to wake up.

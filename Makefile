@@ -1,4 +1,4 @@
-.PHONY: build test app universal install run clean
+.PHONY: build test app universal install run screenshots clean
 
 build:
 	swift build
@@ -17,6 +17,9 @@ install:
 
 run: app
 	open build/ConstantMic.app
+
+screenshots: build
+	"$$(swift build --show-bin-path)/ConstantMic" --render-screenshots docs/screenshots
 
 clean:
 	swift package clean

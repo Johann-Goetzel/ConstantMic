@@ -370,16 +370,10 @@ struct MenuBarContentView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 4) {
-                    Text(appState.targetChoiceSummary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .font(.subheadline)
-                .frame(maxWidth: 190, alignment: .trailing)
+                Text(appState.targetChoiceSummary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .font(.subheadline)
             }
             .menuStyle(.borderlessButton)
             .fixedSize(horizontal: true, vertical: false)

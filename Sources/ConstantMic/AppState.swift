@@ -24,6 +24,7 @@ final class AppState {
     private let defaults: UserDefaults
     private let keepAliveEngine: MicKeepAliveEngine
     private let usageMonitor: MicUsageMonitor
+    private let isPreview: Bool
 
     var keepAliveState: KeepAliveState = .disabled
     var availableDevices: [AudioDeviceInfo] = []
@@ -33,6 +34,7 @@ final class AppState {
 
     var keepAliveEnabled: Bool {
         didSet {
+            guard !isPreview else { return }
             defaults.set(keepAliveEnabled, forKey: DefaultsKey.keepAliveEnabled)
             keepAliveEngine.isEnabled = keepAliveEnabled
         }
@@ -40,6 +42,7 @@ final class AppState {
 
     var selectionMode: TargetSelectionMode {
         didSet {
+            guard !isPreview else { return }
             defaults.set(selectionMode.rawValue, forKey: DefaultsKey.selectionMode)
             keepAliveEngine.selectionMode = selectionMode
         }
@@ -47,6 +50,7 @@ final class AppState {
 
     var preferredDeviceUID: String {
         didSet {
+            guard !isPreview else { return }
             defaults.set(preferredDeviceUID, forKey: DefaultsKey.preferredDeviceUID)
             keepAliveEngine.preferredDeviceUID = preferredDeviceUID.isEmpty ? nil : preferredDeviceUID
         }
@@ -54,6 +58,7 @@ final class AppState {
 
     var pauseOnSleepOrLock: Bool {
         didSet {
+            guard !isPreview else { return }
             defaults.set(pauseOnSleepOrLock, forKey: DefaultsKey.pauseOnSleepOrLock)
             keepAliveEngine.pauseOnSleepOrLock = pauseOnSleepOrLock
         }
@@ -64,7 +69,7 @@ final class AppState {
     }
 
     var isRunningFromAppBundle: Bool {
-        Bundle.main.bundleURL.pathExtension == "app"
+        isPreview || Bundle.main.bundleURL.pathExtension == "app"
     }
 
     var targetChoice: TargetSelectionChoice {
@@ -114,6 +119,7 @@ final class AppState {
         self.defaults = defaults
         self.keepAliveEngine = MicKeepAliveEngine()
         self.usageMonitor = MicUsageMonitor()
+        self.isPreview = false
 
         let initialEnabled = defaults.object(forKey: DefaultsKey.keepAliveEnabled) as? Bool ?? true
         let initialModeRaw = defaults.string(forKey: DefaultsKey.selectionMode)
@@ -144,8 +150,48 @@ final class AppState {
         refreshLaunchAtLoginStatus()
     }
 
+    private init(
+        previewKeepAliveState: KeepAliveState,
+        previewDevices: [AudioDeviceInfo],
+        previewClients: [ActiveMicClient],
+        keepAliveEnabled: Bool,
+        pauseOnSleepOrLock: Bool,
+        launchAtLoginEnabled: Bool
+    ) {
+        self.defaults = .standard
+        self.keepAliveEngine = MicKeepAliveEngine()
+        self.usageMonitor = MicUsageMonitor()
+        self.isPreview = true
+        self.keepAliveEnabled = keepAliveEnabled
+        self.selectionMode = .autoContinuity
+        self.preferredDeviceUID = ""
+        self.pauseOnSleepOrLock = pauseOnSleepOrLock
+        self.keepAliveState = previewKeepAliveState
+        self.availableDevices = previewDevices
+        self.activeClients = previewClients
+        self.launchAtLoginEnabled = launchAtLoginEnabled
+    }
+
+    static func preview(
+        keepAliveState: KeepAliveState,
+        availableDevices: [AudioDeviceInfo],
+        activeClients: [ActiveMicClient],
+        keepAliveEnabled: Bool = true,
+        pauseOnSleepOrLock: Bool = true,
+        launchAtLoginEnabled: Bool = true
+    ) -> AppState {
+        AppState(
+            previewKeepAliveState: keepAliveState,
+            previewDevices: availableDevices,
+            previewClients: activeClients,
+            keepAliveEnabled: keepAliveEnabled,
+            pauseOnSleepOrLock: pauseOnSleepOrLock,
+            launchAtLoginEnabled: launchAtLoginEnabled
+        )
+    }
+
     func start() {
-        guard !hasStarted else { return }
+        guard !isPreview, !hasStarted else { return }
         hasStarted = true
 
         usageMonitor.start()
@@ -186,6 +232,7 @@ final class AppState {
     }
 
     func refreshAll() {
+        guard !isPreview else { return }
         keepAliveEngine.refreshDevices()
         availableDevices = keepAliveEngine.availableDevices
         usageMonitor.refresh()
