@@ -148,6 +148,7 @@ private struct MenuBarStripView: View {
     let appState: AppState
     let highlightConstantMic: Bool
     let width: CGFloat
+    var centerConstantMic: Bool = false
 
     var body: some View {
         let visualState = MenuBarIconRenderer.visualState(
@@ -159,21 +160,17 @@ private struct MenuBarStripView: View {
             accessibilityDescription: appState.menuBarAccessibilityDescription
         )
 
-        HStack(spacing: 12) {
-            Spacer()
+        let constantMicItem = Image(nsImage: iconImage)
+            .renderingMode(visualState == .otherAppUsingMic ? .original : .template)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.white.opacity(highlightConstantMic ? 0.20 : 0.0))
+            )
 
-            // ConstantMic status item
-            Image(nsImage: iconImage)
-                .renderingMode(visualState == .otherAppUsingMic ? .original : .template)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.white.opacity(highlightConstantMic ? 0.20 : 0.0))
-                )
-
-            // Realistic neighboring macOS status items (Wi-Fi, Control Center + permanent orange dot, clock)
+        let rightSystemItems = HStack(spacing: 12) {
             Image(systemName: "wifi")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.92))
@@ -191,7 +188,26 @@ private struct MenuBarStripView: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.92))
         }
-        .padding(.horizontal, 14)
+
+        Group {
+            if centerConstantMic {
+                ZStack {
+                    constantMicItem
+                    HStack {
+                        Spacer()
+                        rightSystemItems
+                    }
+                    .padding(.trailing, 14)
+                }
+            } else {
+                HStack(spacing: 12) {
+                    Spacer()
+                    constantMicItem
+                    rightSystemItems
+                }
+                .padding(.horizontal, 14)
+            }
+        }
         .frame(width: width, height: 28)
         .background(
             Color(red: 0.10, green: 0.11, blue: 0.15).opacity(0.86)
@@ -204,14 +220,84 @@ private struct MenuBarStripView: View {
     }
 }
 
+/// Seamless macOS `NSPopover` bubble shape with a top-centered upward arrow.
+private struct PopoverBubbleShape: Shape {
+    var cornerRadius: CGFloat = 14
+    var arrowWidth: CGFloat = 24
+    var arrowHeight: CGFloat = 10
+
+    func path(in rect: CGRect) -> Path {
+        let top = rect.minY + arrowHeight
+        let bottom = rect.maxY
+        let left = rect.minX
+        let right = rect.maxX
+        let r = min(cornerRadius, (right - left) / 2, (bottom - top) / 2)
+        let midX = rect.midX
+        let halfArrow = arrowWidth / 2
+        let tipCurve: CGFloat = 2.0
+
+        var path = Path()
+        path.move(to: CGPoint(x: left + r, y: top))
+        path.addLine(to: CGPoint(x: midX - halfArrow, y: top))
+        path.addLine(to: CGPoint(x: midX - tipCurve, y: rect.minY + tipCurve))
+        path.addQuadCurve(
+            to: CGPoint(x: midX + tipCurve, y: rect.minY + tipCurve),
+            control: CGPoint(x: midX, y: rect.minY)
+        )
+        path.addLine(to: CGPoint(x: midX + halfArrow, y: top))
+        path.addLine(to: CGPoint(x: right - r, y: top))
+        path.addArc(
+            center: CGPoint(x: right - r, y: top + r),
+            radius: r,
+            startAngle: .degrees(-90),
+            endAngle: .degrees(0),
+            clockwise: false
+        )
+        path.addLine(to: CGPoint(x: right, y: bottom - r))
+        path.addArc(
+            center: CGPoint(x: right - r, y: bottom - r),
+            radius: r,
+            startAngle: .degrees(0),
+            endAngle: .degrees(90),
+            clockwise: false
+        )
+        path.addLine(to: CGPoint(x: left + r, y: bottom))
+        path.addArc(
+            center: CGPoint(x: left + r, y: bottom - r),
+            radius: r,
+            startAngle: .degrees(90),
+            endAngle: .degrees(180),
+            clockwise: false
+        )
+        path.addLine(to: CGPoint(x: left, y: top + r))
+        path.addArc(
+            center: CGPoint(x: left + r, y: top + r),
+            radius: r,
+            startAngle: .degrees(180),
+            endAngle: .degrees(270),
+            clockwise: false
+        )
+        path.closeSubpath()
+        return path
+    }
+}
+
 private struct PopoverScreenshotFrame: View {
     let appState: AppState
+    private let arrowHeight: CGFloat = 10
 
     var body: some View {
-        VStack(spacing: 0) {
-            MenuBarStripView(appState: appState, highlightConstantMic: true, width: 384)
+        let bubble = PopoverBubbleShape(cornerRadius: 14, arrowWidth: 24, arrowHeight: arrowHeight)
 
-            ZStack(alignment: .topTrailing) {
+        VStack(spacing: 0) {
+            MenuBarStripView(
+                appState: appState,
+                highlightConstantMic: true,
+                width: 384,
+                centerConstantMic: true
+            )
+
+            ZStack(alignment: .top) {
                 LinearGradient(
                     colors: [
                         Color(red: 0.14, green: 0.17, blue: 0.26),
@@ -222,18 +308,19 @@ private struct PopoverScreenshotFrame: View {
                 )
 
                 MenuBarContentView(appState: appState)
+                    .padding(.top, arrowHeight)
                     .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        bubble
                             .fill(Color(red: 0.15, green: 0.16, blue: 0.19).opacity(0.96))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                        bubble
+                            .stroke(Color.white.opacity(0.14), lineWidth: 1)
                     )
                     .shadow(color: Color.black.opacity(0.45), radius: 18, x: 0, y: 10)
-                    .padding(.top, 10)
+                    .padding(.top, 4)
                     .padding(.horizontal, 32)
-                    .padding(.bottom, 26)
+                    .padding(.bottom, 24)
             }
             .frame(width: 384)
         }
