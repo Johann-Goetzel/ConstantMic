@@ -41,9 +41,9 @@ if [[ -n "${SWIFT_BUILD_FLAGS:-}" ]]; then
 fi
 
 echo "==> Building $APP_NAME (release)..."
-swift build -c release "${SWIFT_BUILD_FLAGS_ARRAY[@]}"
+swift build -c release ${SWIFT_BUILD_FLAGS_ARRAY[@]+"${SWIFT_BUILD_FLAGS_ARRAY[@]}"}
 
-BIN_DIR="$(swift build -c release "${SWIFT_BUILD_FLAGS_ARRAY[@]}" --show-bin-path)"
+BIN_DIR="$(swift build -c release ${SWIFT_BUILD_FLAGS_ARRAY[@]+"${SWIFT_BUILD_FLAGS_ARRAY[@]}"} --show-bin-path)"
 EXECUTABLE="$BIN_DIR/$APP_NAME"
 
 if [[ ! -f "$EXECUTABLE" ]]; then

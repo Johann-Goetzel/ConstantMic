@@ -16,8 +16,23 @@ dist/
 # Local signing & personal configuration (never commit to public repo)
 .env
 .env.local
+.env.*
+!.env.local.example
 Local.xcconfig
 private/
+*.p12
+*.cer
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+
+# Editor & AI agent local state
+.vscode/
+.idea/
+.claude/
+.cursor/
+.gemini/
 
 # macOS clutter
 .DS_Store
