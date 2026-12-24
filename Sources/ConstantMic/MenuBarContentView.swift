@@ -7,6 +7,7 @@ struct MenuBarContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            AppTitle()
             header
             if case .permissionRequired(let status) = appState.keepAliveState {
                 permissionCard(status)
@@ -233,5 +234,16 @@ private struct SwitchRow: View {
         }
         .toggleStyle(.switch)
         .controlSize(.small)
+    }
+}
+
+/// The app's icon and name, at the top of the popover.
+struct AppTitle: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 30, height: 30).accessibilityHidden(true)
+            Text("ConstantMic").font(.system(size: 17, weight: .semibold))
+            Spacer()
+        }
     }
 }
