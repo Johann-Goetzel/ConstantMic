@@ -3,33 +3,6 @@ import ConstantMicCore
 import Observation
 import SwiftUI
 
-/// Reports the intrinsic rendered size of a SwiftUI view without requiring macOS 15+.
-private struct ContentSizeKey: PreferenceKey {
-    static let defaultValue: CGSize = .zero
-    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
-        let next = nextValue()
-        if next != .zero {
-            value = next
-        }
-    }
-}
-
-private struct PopoverSizedWrapper<Content: View>: View {
-    let content: Content
-    let onSizeChange: (CGSize) -> Void
-
-    var body: some View {
-        content
-            .fixedSize(horizontal: false, vertical: true)
-            .background(
-                GeometryReader { proxy in
-                    Color.clear.preference(key: ContentSizeKey.self, value: proxy.size)
-                }
-            )
-            .onPreferenceChange(ContentSizeKey.self, perform: onSizeChange)
-    }
-}
-
 /// Manages the macOS menu bar `NSStatusItem` and a native `NSPopover` that
 /// dynamically resizes to fit `MenuBarContentView` cleanly without extra top or
 /// bottom window chrome.
@@ -38,7 +11,6 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private let appState: AppState
     private let statusItem: NSStatusItem
     private let popover: NSPopover
-    private var hostingController: NSHostingController<PopoverSizedWrapper<MenuBarContentView>>?
     private var outsideClickMonitor: Any?
     private var lastClosedAt: Date = .distantPast
     private var isStopped = false
@@ -66,34 +38,57 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         guard let button = statusItem.button else { return }
         button.imagePosition = .imageOnly
         button.target = self
-        button.action = #selector(togglePopover(_:))
-        button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        button.action = #selector(statusItemClicked(_:))
+        // Opening the menu on right mouse *down* makes the button ignore the next left click.
+        button.sendAction(on: [.leftMouseDown, .rightMouseUp])
+
+        // Not visible in a menu bar app, but keeps ⌘Q working while the popover is open.
+        let appItem = NSMenuItem()
+        appItem.submenu = makeQuitMenu()
+        NSApp.mainMenu = NSMenu()
+        NSApp.mainMenu?.addItem(appItem)
+    }
+
+    private func makeQuitMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Quit ConstantMic", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        return menu
+    }
+
+    @objc private func statusItemClicked(_ sender: AnyObject?) {
+        let event = NSApp.currentEvent
+        guard event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true else {
+            togglePopover(sender)
+            return
+        }
+        closePopover(sender)
+        // Attach the menu only for this click, so a left click still opens the popover.
+        statusItem.menu = makeQuitMenu()
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
     }
 
     private func configurePopover() {
         popover.behavior = .transient
-        popover.animates = true
+        // The system animation delays the popover by about half a second.
+        popover.animates = false
         popover.delegate = self
+        // Extend the opaque background behind the arrow and rounded edges.
+        popover.hasFullSizeContent = true
 
-        let wrappedView = PopoverSizedWrapper(
-            content: MenuBarContentView(appState: appState)
-        ) { [weak self] newSize in
-            self?.updatePopoverSize(newSize)
-        }
-
-        let controller = NSHostingController(rootView: wrappedView)
-        controller.sizingOptions = [.preferredContentSize]
-        hostingController = controller
-        popover.contentViewController = controller
+        let content = NSHostingController(
+            rootView: MenuBarContentView(appState: appState)
+                .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea() }
+        )
+        content.sizingOptions = .preferredContentSize
+        popover.contentViewController = content
     }
 
     private func observeIconState() {
         guard !isStopped else { return }
 
         withObservationTracking {
-            _ = appState.isAnotherAppUsingMic
             _ = appState.keepAliveState
-            _ = appState.activeClients
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, !self.isStopped else { return }
@@ -105,27 +100,15 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func updateStatusIcon() {
         guard let button = statusItem.button else { return }
-        let visualState = MenuBarIconRenderer.visualState(
-            isAnotherAppUsingMic: appState.isAnotherAppUsingMic,
-            keepAliveState: appState.keepAliveState
-        )
         let description = appState.menuBarAccessibilityDescription
         button.image = MenuBarIconRenderer.makeImage(
-            for: visualState,
+            for: .init(appState.keepAliveState),
             accessibilityDescription: description
         )
         button.toolTip = description
     }
 
-    private func updatePopoverSize(_ size: CGSize) {
-        guard size.width > 1, size.height > 1 else { return }
-        let rounded = NSSize(width: ceil(size.width), height: ceil(size.height))
-        if popover.contentSize != rounded {
-            popover.contentSize = rounded
-        }
-    }
-
-    @objc private func togglePopover(_ sender: AnyObject?) {
+    private func togglePopover(_ sender: AnyObject?) {
         if popover.isShown {
             closePopover(sender)
             return
@@ -137,17 +120,9 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         openPopover()
     }
 
-    private func openPopover() {
-        guard let button = statusItem.button else { return }
+    func openPopover() {
+        guard let button = statusItem.button, !popover.isShown else { return }
         appState.refreshAll()
-
-        if let controller = hostingController {
-            controller.view.layoutSubtreeIfNeeded()
-            let fitting = controller.view.fittingSize
-            if fitting.width > 1 && fitting.height > 1 {
-                popover.contentSize = NSSize(width: ceil(fitting.width), height: ceil(fitting.height))
-            }
-        }
 
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)

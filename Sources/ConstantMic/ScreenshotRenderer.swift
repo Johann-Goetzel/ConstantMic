@@ -39,37 +39,13 @@ enum ScreenshotRenderer {
 
         let idleState = AppState.preview(
             keepAliveState: .active(device: iPhoneMic),
-            availableDevices: [iPhoneMic, macBookMic],
-            activeClients: []
+            availableDevices: [iPhoneMic, macBookMic]
         )
 
-        let activeClients = [
-            ActiveMicClient(
-                id: "com.apple.VoiceMemos",
-                displayName: "Voice Memos",
-                bundleIdentifier: "com.apple.VoiceMemos",
-                pids: [4102],
-                deviceNames: ["iPhone Microphone"],
-                isSystemService: false,
-                iconPID: nil,
-                iconBundleIdentifier: "com.apple.VoiceMemos"
-            ),
-            ActiveMicClient(
-                id: "system:dictation-siri",
-                displayName: "Dictation / Siri",
-                bundleIdentifier: "com.apple.Siri",
-                pids: [812],
-                deviceNames: ["iPhone Microphone"],
-                isSystemService: true,
-                iconPID: nil,
-                iconBundleIdentifier: "com.apple.Siri"
-            )
-        ]
-
-        let inUseState = AppState.preview(
-            keepAliveState: .active(device: iPhoneMic),
+        let offState = AppState.preview(
+            keepAliveState: .disabled,
             availableDevices: [iPhoneMic, macBookMic],
-            activeClients: activeClients
+            keepAliveEnabled: false
         )
 
         try renderView(
@@ -78,12 +54,7 @@ enum ScreenshotRenderer {
         )
 
         try renderView(
-            PopoverScreenshotFrame(appState: inUseState),
-            to: dirURL.appendingPathComponent("popover-in-use.png")
-        )
-
-        try renderView(
-            MenuBarComparisonFrame(idleState: idleState, inUseState: inUseState),
+            MenuBarComparisonFrame(idleState: idleState, offState: offState),
             to: dirURL.appendingPathComponent("menubar-states.png")
         )
     }
@@ -151,17 +122,13 @@ private struct MenuBarStripView: View {
     var centerConstantMic: Bool = false
 
     var body: some View {
-        let visualState = MenuBarIconRenderer.visualState(
-            isAnotherAppUsingMic: appState.isAnotherAppUsingMic,
-            keepAliveState: appState.keepAliveState
-        )
         let iconImage = MenuBarIconRenderer.makeImage(
-            for: visualState,
+            for: .init(appState.keepAliveState),
             accessibilityDescription: appState.menuBarAccessibilityDescription
         )
 
         let constantMicItem = Image(nsImage: iconImage)
-            .renderingMode(visualState == .otherAppUsingMic ? .original : .template)
+            .renderingMode(.template)
             .foregroundStyle(.white)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
@@ -180,7 +147,8 @@ private struct MenuBarStripView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.92))
                 Circle()
-                    .fill(Color.orange)
+                    // macOS shows its own dot only while a mic is open.
+                    .fill(appState.keepAliveState.isActivelyKeepingWarm ? Color.orange : .clear)
                     .frame(width: 5.5, height: 5.5)
             }
 
@@ -336,22 +304,22 @@ private struct PopoverScreenshotFrame: View {
 
 private struct MenuBarComparisonFrame: View {
     let idleState: AppState
-    let inUseState: AppState
+    let offState: AppState
 
     var body: some View {
         HStack(spacing: 18) {
             comparisonCard(
-                title: "Idle — Keep-Alive Active",
-                subtitle: "macOS's dot stays orange, while ConstantMic stays subtle.",
+                title: "On",
+                subtitle: "The filled icon means your mic is ready.",
                 appState: idleState,
-                accent: .secondary
+                accent: .green
             )
 
             comparisonCard(
-                title: "In Use — Another App Listening",
-                subtitle: "ConstantMic lights up orange when another app opens a mic.",
-                appState: inUseState,
-                accent: .orange
+                title: "Off or paused",
+                subtitle: "The crossed-out icon means it isn’t.",
+                appState: offState,
+                accent: .gray
             )
         }
         .padding(18)
@@ -391,7 +359,7 @@ private struct MenuBarComparisonFrame: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(accent == .orange ? Color.orange : Color.green)
+                        .fill(accent)
                         .frame(width: 7, height: 7)
                     Text(title)
                         .font(.system(size: 13, weight: .semibold))

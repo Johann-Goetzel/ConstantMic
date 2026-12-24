@@ -7,444 +7,231 @@ struct MenuBarContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            headerSection
-
+            header
             if case .permissionRequired(let status) = appState.keepAliveState {
-                permissionCallout(status: status)
+                permissionCard(status)
             }
-
-            Divider()
-
-            micActivitySection
-
-            Divider()
-
-            keepAliveSection
-
-            targetPickerSection
-
-            Divider()
-
-            optionsSection
-
-            Divider()
-
-            footerSection
+            targetCard
+            systemDefaultCard
+            optionsCard
         }
-        .padding(14)
-        .frame(width: 320)
-        .onAppear {
-            appState.refreshAll()
-        }
+        .padding(16)
+        .frame(width: 350)
+        .onAppear { appState.refreshAll() }
     }
 
     // MARK: - Header
 
-    private var headerSection: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(headerBadgeColor.opacity(0.16))
-                    .frame(width: 30, height: 30)
-                Image(systemName: appState.isAnotherAppUsingMic ? "mic.fill" : "mic")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(headerBadgeColor)
-            }
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("ConstantMic")
-                    .font(.headline)
-                Text(headerSubtitle)
-                    .font(.caption)
+    private var header: some View {
+        HStack(spacing: 12) {
+            IconTile(symbol: isOff ? "mic.slash.fill" : "mic.fill", tint: status.tint, size: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(status.title)
+                    .font(.title3.weight(.semibold))
+                Text(status.detail)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
-            Spacer()
-
-            Toggle("Keep Alive", isOn: $appState.keepAliveEnabled)
+            Spacer(minLength: 8)
+            Toggle("Keep the microphone ready", isOn: $appState.keepAliveEnabled)
                 .toggleStyle(.switch)
                 .labelsHidden()
-                .controlSize(.small)
-                .help(appState.keepAliveEnabled ? "Disable microphone keep-alive" : "Enable microphone keep-alive")
+                .help(appState.keepAliveEnabled ? "Turn off until ConstantMic is opened again" : "Keep the microphone ready")
         }
     }
 
-    private var headerBadgeColor: Color {
-        if appState.isAnotherAppUsingMic {
-            return .orange
-        }
-        if appState.keepAliveState.isActivelyKeepingWarm {
-            return .green
-        }
-        return .secondary
+    /// Off or paused, matching the menu bar icon.
+    private var isOff: Bool {
+        MenuBarIconRenderer.Activity(appState.keepAliveState) == .off
     }
 
-    private var headerSubtitle: String {
-        if appState.isAnotherAppUsingMic {
-            let count = appState.activeClients.count
-            return count == 1 ? "1 other app using mic" : "\(count) other apps using mic"
+    private var status: (title: String, detail: String, tint: Color) {
+        switch appState.keepAliveState {
+        case .active(let device):
+            return ("Mic is ready", device.name, .green)
+        case .connecting(let device):
+            return ("Connecting…", device.name, .blue)
+        case .waitingForDevice(let reason):
+            return ("Waiting for mic", reason, .orange)
+        case .retrying(let name, let seconds, _):
+            return ("Reconnecting", "\(name) may be in use. Next try in \(seconds) s.", .orange)
+        case .pausedForSleepOrLock:
+            return ("Paused", "Continues when your Mac is unlocked", .secondary)
+        case .pausedNotSystemDefault(let device):
+            return ("Paused", "\(device.name) isn’t the system default", .secondary)
+        case .permissionRequired:
+            return ("Access needed", "ConstantMic can’t reach the microphone", .orange)
+        case .disabled:
+            return ("Off", "Your mic may take a few seconds to start", .secondary)
         }
-        return appState.keepAliveEnabled ? "Keep-Alive Enabled" : "Keep-Alive Paused"
     }
 
-    // MARK: - Permission Callout
-
-    private func permissionCallout(status: MicrophoneAuthorizationStatus) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                Text("Microphone Permission Needed")
-                    .font(.subheadline.weight(.semibold))
-            }
-
-            Text(
-                "ConstantMic needs Microphone access only to keep the Continuity audio link awake. Audio is never recorded or stored."
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-
-            Button(status == .notDetermined ? "Grant Microphone Access" : "Open Privacy Settings") {
+    private func permissionCard(_ status: MicrophoneAuthorizationStatus) -> some View {
+        Card(highlight: .orange) {
+            Text("Allow microphone access so the connection stays open. ConstantMic never records or stores sound.")
+                .fixedSize(horizontal: false, vertical: true)
+            Button(status == .notDetermined ? "Allow Access" : "Open Privacy Settings") {
                 appState.requestMicrophonePermission()
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.small)
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
-    // MARK: - Other Apps Using Microphone
+    // MARK: - Target
 
-    private var micActivitySection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private var targetCard: some View {
+        Card {
+            CardTitle(symbol: appState.targetDevice?.transportType.symbolName ?? "mic", tint: .accentColor, title: "Keep ready")
+            Picker("Microphone to keep ready", selection: $appState.targetChoice) {
+                Text("iPhone, automatically").tag(TargetSelectionChoice.autoContinuity)
+                Text("System default, except Bluetooth").tag(TargetSelectionChoice.systemDefaultSkipBluetooth)
+                Divider()
+                if case .device(let uid) = appState.targetChoice, !appState.availableDevices.contains(where: { $0.uid == uid }) {
+                    Text("Saved microphone (not connected)").tag(appState.targetChoice)
+                }
+                ForEach(appState.keepReadyDevices) { device in
+                    Text(device.name).tag(TargetSelectionChoice.device(uid: device.uid))
+                }
+            }
+            .labelsHidden()
+
+            if let target = appState.targetDevice, target.transportType.isBluetooth {
+                Label("Sound on these headphones gets worse while their mic is open.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             HStack {
-                Text("OTHER APPS USING MIC")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
+                if appState.selectionMode != .systemDefaultSkipBluetooth {
+                    let target = appState.targetDevice
+                    if let target, target.isDefaultInput {
+                        Label("Is the system default", systemImage: "checkmark.circle.fill")
+                            .font(.callout)
+                            .foregroundStyle(.green)
+                    } else {
+                        Button("Make System Default") { if let target { appState.setSystemDefault(target) } }
+                            .disabled(target == nil)
+                            .help(target.map { "Use \($0.name) in all apps that follow the system default" } ?? "The microphone is not connected")
+                    }
+                }
                 Spacer()
-
-                if appState.isAnotherAppUsingMic {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(Color.orange)
-                            .frame(width: 6, height: 6)
-                        Text("IN USE")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.orange)
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.orange.opacity(0.14), in: Capsule())
-                } else {
-                    Text("IDLE")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                if canRetry {
+                    Button("Try Again", action: appState.reconnectNow)
                 }
             }
 
-            if appState.activeClients.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green.opacity(0.85))
-                        .font(.system(size: 14))
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("No other apps are listening")
-                            .font(.subheadline)
-                        if appState.keepAliveState.isActivelyKeepingWarm {
-                            Text("Menu bar icon turns orange when another app uses a mic.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            } else {
-                VStack(spacing: 6) {
-                    ForEach(appState.activeClients) { client in
-                        activeClientRow(client)
-                    }
-                }
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.orange.opacity(0.28), lineWidth: 1)
-                )
+            // Following the system default makes this true anyway.
+            if appState.selectionMode != .systemDefaultSkipBluetooth {
+                SwitchRow(title: "Only while set as system default", isOn: $appState.pauseWhenNotSystemDefault)
+                    .help("ConstantMic pauses when macOS uses another microphone, and continues when it uses this one again")
             }
         }
     }
 
-    private func activeClientRow(_ client: ActiveMicClient) -> some View {
-        HStack(spacing: 8) {
-            Image(nsImage: appState.appIcon(for: client))
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 22, height: 22)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
-                    Text(client.displayName)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
-
-                    if client.isSystemService {
-                        Text("System")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.primary.opacity(0.08), in: Capsule())
-                    }
-                }
-
-                if !client.deviceNames.isEmpty {
-                    Text(client.deviceNames.joined(separator: ", "))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 4)
-
-            Circle()
-                .fill(Color.orange)
-                .frame(width: 7, height: 7)
-        }
-    }
-
-    // MARK: - Keep-Alive Status
-
-    private var keepAliveSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("KEEP-ALIVE CONNECTION")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 9) {
-                Circle()
-                    .fill(statusDotColor)
-                    .frame(width: 8, height: 8)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(statusTitle)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
-                    Text(statusSubtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 6)
-
-                if shouldShowReconnectButton {
-                    Button("Retry") {
-                        appState.reconnectNow()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                }
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-    }
-
-    private var statusDotColor: Color {
+    private var canRetry: Bool {
         switch appState.keepAliveState {
-        case .active:
-            return .green
-        case .connecting:
-            return .blue
-        case .waitingForDevice, .retrying, .pausedForSleepOrLock, .permissionRequired:
-            return .yellow
-        case .disabled:
-            return .secondary.opacity(0.5)
+        case .waitingForDevice, .retrying: return true
+        default: return false
         }
     }
 
-    private var statusTitle: String {
-        switch appState.keepAliveState {
-        case .active(let device):
-            return device.name
-        case .connecting(let device):
-            return "Connecting to \(device.name)…"
-        case .waitingForDevice:
-            return "Waiting for Microphone"
-        case .retrying(let deviceName, _, _):
-            return "\(deviceName) Paused"
-        case .pausedForSleepOrLock:
-            return "Paused While Locked"
-        case .permissionRequired:
-            return "Permission Required"
-        case .disabled:
-            return "Keep-Alive Disabled"
-        }
-    }
+    // MARK: - System default
 
-    private var statusSubtitle: String {
-        switch appState.keepAliveState {
-        case .active(let device):
-            return "\(device.transportType.displayName) • Connection warm"
-        case .connecting(let device):
-            return "Waking \(device.transportType.displayName) audio stream"
-        case .waitingForDevice(let reason):
-            return reason
-        case .retrying(_, let seconds, _):
-            return "iPhone may be unlocked or in use — retrying in \(seconds)s"
-        case .pausedForSleepOrLock:
-            return "Resumes automatically when your Mac unlocks"
-        case .permissionRequired:
-            return "Grant Microphone permission above to start"
-        case .disabled:
-            return "Toggle on above to keep your mic connected"
-        }
-    }
-
-    private var shouldShowReconnectButton: Bool {
-        switch appState.keepAliveState {
-        case .waitingForDevice, .retrying:
-            return true
-        default:
-            return false
-        }
-    }
-
-    // MARK: - Target Microphone Picker
-
-    private var targetPickerSection: some View {
-        HStack {
-            Text("Target Mic")
-                .font(.subheadline)
-
-            Spacer()
-
-            Menu {
-                Button {
-                    appState.targetChoice = .autoContinuity
-                } label: {
-                    selectionMenuRow(
-                        title: "Auto (Continuity iPhone)",
-                        isSelected: appState.targetChoice == .autoContinuity
-                    )
+    private var systemDefaultCard: some View {
+        Card {
+            CardTitle(symbol: "gearshape.fill", tint: .accentColor, title: "System default")
+            Picker("System default microphone", selection: Binding(
+                get: { appState.systemDefault?.uid ?? "" },
+                set: { uid in
+                    if let device = appState.availableDevices.first(where: { $0.uid == uid }) { appState.setSystemDefault(device) }
                 }
-
-                Button {
-                    appState.targetChoice = .systemDefaultSkipBluetooth
-                } label: {
-                    selectionMenuRow(
-                        title: "System Default (Skip Bluetooth)",
-                        isSelected: appState.targetChoice == .systemDefaultSkipBluetooth
-                    )
-                }
-
-                if !appState.availableDevices.isEmpty {
-                    Divider()
-
-                    ForEach(appState.availableDevices) { device in
-                        let choice = TargetSelectionChoice.device(uid: device.uid)
-                        let bluetoothNote = device.transportType.isBluetooth ? " ⚠︎ lowers BT audio" : ""
-                        let label = "\(device.name) (\(device.transportType.displayName)\(bluetoothNote))"
-
-                        Button {
-                            appState.targetChoice = choice
-                        } label: {
-                            selectionMenuRow(
-                                title: label,
-                                isSelected: appState.targetChoice == choice
-                            )
-                        }
-                    }
-                }
-            } label: {
-                Text(appState.targetChoiceSummary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .font(.subheadline)
+            )) {
+                if appState.systemDefault == nil { Text("None").tag("") }
+                ForEach(appState.availableDevices) { Text($0.name).tag($0.uid) }
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize(horizontal: true, vertical: false)
-        }
-    }
-
-    @ViewBuilder
-    private func selectionMenuRow(title: String, isSelected: Bool) -> some View {
-        if isSelected {
-            Label(title, systemImage: "checkmark")
-        } else {
-            Text(title)
+            .labelsHidden()
+            if let error = appState.systemDefaultError {
+                Text(error).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
     // MARK: - Options
 
-    private var optionsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle("Pause when Mac locks or sleeps", isOn: $appState.pauseOnSleepOrLock)
-                .toggleStyle(.checkbox)
-                .font(.subheadline)
-
-            Toggle(
-                "Launch at Login",
-                isOn: Binding(
-                    get: { appState.launchAtLoginEnabled },
-                    set: { appState.setLaunchAtLogin($0) }
-                )
-            )
-            .toggleStyle(.checkbox)
-            .font(.subheadline)
+    private var optionsCard: some View {
+        Card {
+            SwitchRow(title: "Pause while locked or asleep", isOn: $appState.pauseOnSleepOrLock)
+            SwitchRow(title: "Open at login", isOn: Binding(
+                get: { appState.launchAtLoginEnabled },
+                set: { appState.setLaunchAtLogin($0) }
+            ))
             .disabled(!appState.isRunningFromAppBundle)
-            .help(
-                appState.isRunningFromAppBundle
-                    ? "Start ConstantMic automatically when you log in"
-                    : "Build and run ConstantMic.app to enable Launch at Login"
-            )
-
             if let error = appState.launchAtLoginError {
-                Text(error)
-                    .font(.caption2)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(error).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
+            Button("Open Sound Settings", action: appState.openSoundInputSettings)
+                .buttonStyle(.link)
         }
     }
+}
 
-    // MARK: - Footer
+// MARK: - Building blocks
 
-    private var footerSection: some View {
-        HStack {
-            Button {
-                appState.openSoundInputSettings()
-            } label: {
-                Label("Sound Settings…", systemImage: "slider.horizontal.3")
-                    .font(.caption)
+private struct Card<Content: View>: View {
+    var highlight: Color?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(highlight?.opacity(0.10) ?? .primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                if let highlight {
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(highlight.opacity(0.45))
+                }
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+    }
+}
 
-            Spacer()
+private struct IconTile: View {
+    let symbol: String
+    let tint: Color
+    var size: CGFloat = 28
 
-            Button("Quit") {
-                appState.shutdown()
-                NSApplication.shared.terminate(nil)
-            }
-            .buttonStyle(.plain)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
-            .keyboardShortcut("q", modifiers: .command)
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.48, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: size * 0.28))
+            .accessibilityHidden(true)
+    }
+}
+
+private struct CardTitle: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            IconTile(symbol: symbol, tint: tint)
+            Text(title).font(.headline)
         }
+    }
+}
+
+private struct SwitchRow: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            Text(title).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.small)
     }
 }

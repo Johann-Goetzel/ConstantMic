@@ -32,6 +32,26 @@ public enum CoreAudioHAL {
         return deviceID
     }
 
+    /// Makes a device the default input for all of macOS.
+    public static func setDefaultInputDevice(_ deviceID: AudioDeviceID) -> Bool {
+        // macOS reports success even for devices that don't exist.
+        guard isDeviceAlive(deviceID), streamCount(for: deviceID, scope: kAudioObjectPropertyScopeInput) > 0 else { return false }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var deviceID = deviceID
+        return AudioObjectSetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            0,
+            nil,
+            UInt32(MemoryLayout<AudioDeviceID>.size),
+            &deviceID
+        ) == noErr
+    }
+
     public static func inputDevices() -> [AudioDeviceInfo] {
         let defaultInputID = defaultInputDeviceID()
         return allDeviceIDs()
@@ -152,41 +172,6 @@ public enum CoreAudioHAL {
         )
     }
 
-    // MARK: - Process-Level Input Tracking (macOS 14.2+)
-
-    public static func allProcessObjectIDs() -> [AudioObjectID] {
-        guard #available(macOS 14.2, *) else { return [] }
-        return audioObjectIDArrayProperty(
-            kAudioHardwarePropertyProcessObjectList,
-            on: AudioObjectID(kAudioObjectSystemObject)
-        )
-    }
-
-    public static func isProcessRunningInput(_ processObjectID: AudioObjectID) -> Bool {
-        guard #available(macOS 14.2, *) else { return false }
-        return (uint32Property(kAudioProcessPropertyIsRunningInput, on: processObjectID) ?? 0) != 0
-    }
-
-    public static func processPID(_ processObjectID: AudioObjectID) -> pid_t? {
-        guard #available(macOS 14.2, *) else { return nil }
-        return pidProperty(kAudioProcessPropertyPID, on: processObjectID)
-    }
-
-    public static func processBundleID(_ processObjectID: AudioObjectID) -> String? {
-        guard #available(macOS 14.2, *) else { return nil }
-        let value = stringProperty(kAudioProcessPropertyBundleID, on: processObjectID)
-        return (value?.isEmpty == false) ? value : nil
-    }
-
-    public static func processInputDeviceIDs(_ processObjectID: AudioObjectID) -> [AudioDeviceID] {
-        guard #available(macOS 14.2, *) else { return [] }
-        return audioObjectIDArrayProperty(
-            kAudioProcessPropertyDevices,
-            on: processObjectID,
-            scope: kAudioObjectPropertyScopeInput
-        )
-    }
-
     // MARK: - Generic Property Helpers
 
     public static func stringProperty(
@@ -231,24 +216,6 @@ public enum CoreAudioHAL {
 
         var value: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
-        let status = AudioObjectGetPropertyData(objectID, &address, 0, nil, &size, &value)
-        guard status == noErr else { return nil }
-        return value
-    }
-
-    public static func pidProperty(
-        _ selector: AudioObjectPropertySelector,
-        on objectID: AudioObjectID
-    ) -> pid_t? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: selector,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        guard AudioObjectHasProperty(objectID, &address) else { return nil }
-
-        var value: pid_t = 0
-        var size = UInt32(MemoryLayout<pid_t>.size)
         let status = AudioObjectGetPropertyData(objectID, &address, 0, nil, &size, &value)
         guard status == noErr else { return nil }
         return value

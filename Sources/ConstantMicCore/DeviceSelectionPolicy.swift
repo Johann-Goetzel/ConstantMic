@@ -25,12 +25,27 @@ public enum TargetSelectionResult: Equatable, Sendable {
     case selected(AudioDeviceInfo)
     case waitingForContinuity
     case skippedBluetooth(AudioDeviceInfo)
+    case notSystemDefault(AudioDeviceInfo)
     case deviceUnavailable(uid: String)
     case noInputDevices
 }
 
 /// Pure, testable device-selection logic.
 public enum DeviceSelectionPolicy {
+    /// With `onlySystemDefault`, a target that isn't the system default input is reported as `.notSystemDefault`.
+    public static func select(
+        from devices: [AudioDeviceInfo],
+        mode: TargetSelectionMode,
+        preferredUID: String?,
+        onlySystemDefault: Bool
+    ) -> TargetSelectionResult {
+        let result = select(from: devices, mode: mode, preferredUID: preferredUID)
+        if onlySystemDefault, case .selected(let device) = result, !device.isDefaultInput {
+            return .notSystemDefault(device)
+        }
+        return result
+    }
+
     public static func select(
         from devices: [AudioDeviceInfo],
         mode: TargetSelectionMode,

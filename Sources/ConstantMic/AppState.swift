@@ -15,27 +15,25 @@ enum TargetSelectionChoice: Hashable {
 @Observable
 final class AppState {
     private enum DefaultsKey {
-        static let keepAliveEnabled = "keepAliveEnabled"
         static let selectionMode = "selectionMode"
         static let preferredDeviceUID = "preferredDeviceUID"
         static let pauseOnSleepOrLock = "pauseOnSleepOrLock"
+        static let pauseWhenNotSystemDefault = "pauseWhenNotSystemDefault"
     }
 
     private let defaults: UserDefaults
     private let keepAliveEngine: MicKeepAliveEngine
-    private let usageMonitor: MicUsageMonitor
     private let isPreview: Bool
 
     var keepAliveState: KeepAliveState = .disabled
     var availableDevices: [AudioDeviceInfo] = []
-    var activeClients: [ActiveMicClient] = []
     var launchAtLoginError: String?
     var launchAtLoginEnabled: Bool = false
 
+    /// Always on after launch. Turning it off lasts until the app is opened again.
     var keepAliveEnabled: Bool {
         didSet {
             guard !isPreview else { return }
-            defaults.set(keepAliveEnabled, forKey: DefaultsKey.keepAliveEnabled)
             keepAliveEngine.isEnabled = keepAliveEnabled
         }
     }
@@ -64,8 +62,12 @@ final class AppState {
         }
     }
 
-    var isAnotherAppUsingMic: Bool {
-        !activeClients.isEmpty
+    var pauseWhenNotSystemDefault: Bool {
+        didSet {
+            guard !isPreview else { return }
+            defaults.set(pauseWhenNotSystemDefault, forKey: DefaultsKey.pauseWhenNotSystemDefault)
+            keepAliveEngine.pauseWhenNotSystemDefault = pauseWhenNotSystemDefault
+        }
     }
 
     var isRunningFromAppBundle: Bool {
@@ -99,18 +101,30 @@ final class AppState {
         }
     }
 
-    var targetChoiceSummary: String {
-        switch selectionMode {
-        case .autoContinuity:
-            return "Auto (Continuity iPhone)"
-        case .systemDefaultSkipBluetooth:
-            return "System Default (Skip Bluetooth)"
-        case .specificDevice:
-            if let match = availableDevices.first(where: { $0.uid == preferredDeviceUID }) {
-                return match.name
-            }
-            return preferredDeviceUID.isEmpty ? "Auto (Continuity iPhone)" : "Saved Device (Offline)"
-        }
+    /// The mic that macOS and most apps use.
+    var systemDefault: AudioDeviceInfo? {
+        availableDevices.first(where: \.isDefaultInput)
+    }
+
+    /// The connected mic that the target choice stands for.
+    var targetDevice: AudioDeviceInfo? {
+        let result = DeviceSelectionPolicy.select(from: availableDevices, mode: selectionMode, preferredUID: preferredDeviceUID)
+        guard case .selected(let device) = result else { return nil }
+        return device
+    }
+
+    /// The mics worth keeping ready: real ones only, plus a software device that was chosen earlier.
+    var keepReadyDevices: [AudioDeviceInfo] {
+        availableDevices.filter { !$0.transportType.isSoftware || targetChoice == .device(uid: $0.uid) }
+    }
+
+    var systemDefaultError: String?
+
+    func setSystemDefault(_ device: AudioDeviceInfo) {
+        guard !isPreview else { return }
+        systemDefaultError = CoreAudioHAL.setDefaultInputDevice(device.id)
+            ? nil : "Couldn’t make \(device.name) the default. Check that it is connected."
+        refreshAll()
     }
 
     private var hasStarted = false
@@ -118,21 +132,22 @@ final class AppState {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.keepAliveEngine = MicKeepAliveEngine()
-        self.usageMonitor = MicUsageMonitor()
         self.isPreview = false
 
-        let initialEnabled = defaults.object(forKey: DefaultsKey.keepAliveEnabled) as? Bool ?? true
         let initialModeRaw = defaults.string(forKey: DefaultsKey.selectionMode)
         let initialMode = initialModeRaw.flatMap(TargetSelectionMode.init(rawValue:)) ?? .autoContinuity
         let initialUID = defaults.string(forKey: DefaultsKey.preferredDeviceUID) ?? ""
         let initialPause = defaults.object(forKey: DefaultsKey.pauseOnSleepOrLock) as? Bool ?? true
 
-        self.keepAliveEnabled = initialEnabled
+        self.keepAliveEnabled = true
         self.selectionMode = initialMode
         self.preferredDeviceUID = initialUID
         self.pauseOnSleepOrLock = initialPause
 
-        self.keepAliveEngine.isEnabled = initialEnabled
+        self.pauseWhenNotSystemDefault = defaults.bool(forKey: DefaultsKey.pauseWhenNotSystemDefault)
+
+        self.keepAliveEngine.isEnabled = true
+        self.keepAliveEngine.pauseWhenNotSystemDefault = pauseWhenNotSystemDefault
         self.keepAliveEngine.selectionMode = initialMode
         self.keepAliveEngine.preferredDeviceUID = initialUID.isEmpty ? nil : initialUID
         self.keepAliveEngine.pauseOnSleepOrLock = initialPause
@@ -143,9 +158,6 @@ final class AppState {
         self.keepAliveEngine.onDevicesChanged = { [weak self] devices in
             self?.availableDevices = devices
         }
-        self.usageMonitor.onClientsChanged = { [weak self] clients in
-            self?.activeClients = clients
-        }
 
         refreshLaunchAtLoginStatus()
     }
@@ -153,29 +165,26 @@ final class AppState {
     private init(
         previewKeepAliveState: KeepAliveState,
         previewDevices: [AudioDeviceInfo],
-        previewClients: [ActiveMicClient],
         keepAliveEnabled: Bool,
         pauseOnSleepOrLock: Bool,
         launchAtLoginEnabled: Bool
     ) {
         self.defaults = .standard
         self.keepAliveEngine = MicKeepAliveEngine()
-        self.usageMonitor = MicUsageMonitor()
         self.isPreview = true
         self.keepAliveEnabled = keepAliveEnabled
         self.selectionMode = .autoContinuity
         self.preferredDeviceUID = ""
         self.pauseOnSleepOrLock = pauseOnSleepOrLock
+        self.pauseWhenNotSystemDefault = false
         self.keepAliveState = previewKeepAliveState
         self.availableDevices = previewDevices
-        self.activeClients = previewClients
         self.launchAtLoginEnabled = launchAtLoginEnabled
     }
 
     static func preview(
         keepAliveState: KeepAliveState,
         availableDevices: [AudioDeviceInfo],
-        activeClients: [ActiveMicClient],
         keepAliveEnabled: Bool = true,
         pauseOnSleepOrLock: Bool = true,
         launchAtLoginEnabled: Bool = true
@@ -183,7 +192,6 @@ final class AppState {
         AppState(
             previewKeepAliveState: keepAliveState,
             previewDevices: availableDevices,
-            previewClients: activeClients,
             keepAliveEnabled: keepAliveEnabled,
             pauseOnSleepOrLock: pauseOnSleepOrLock,
             launchAtLoginEnabled: launchAtLoginEnabled
@@ -194,12 +202,10 @@ final class AppState {
         guard !isPreview, !hasStarted else { return }
         hasStarted = true
 
-        usageMonitor.start()
         keepAliveEngine.start()
 
         keepAliveState = keepAliveEngine.state
         availableDevices = keepAliveEngine.availableDevices
-        activeClients = usageMonitor.activeClients
 
         // Request microphone permission cleanly on first launch if enabled.
         if keepAliveEnabled && MicrophoneAuthorizationStatus.current() == .notDetermined {
@@ -213,7 +219,6 @@ final class AppState {
         guard hasStarted else { return }
         hasStarted = false
         keepAliveEngine.stop()
-        usageMonitor.stop()
     }
 
     func requestMicrophonePermission() {
@@ -228,14 +233,12 @@ final class AppState {
 
     func reconnectNow() {
         keepAliveEngine.reconnectNow()
-        usageMonitor.refresh()
     }
 
     func refreshAll() {
         guard !isPreview else { return }
         keepAliveEngine.refreshDevices()
         availableDevices = keepAliveEngine.availableDevices
-        usageMonitor.refresh()
         refreshLaunchAtLoginStatus()
     }
 
@@ -280,49 +283,17 @@ final class AppState {
         }
     }
 
-    func appIcon(for client: ActiveMicClient) -> NSImage {
-        if let appPath = client.iconAppPath, FileManager.default.fileExists(atPath: appPath) {
-            return NSWorkspace.shared.icon(forFile: appPath)
-        }
-
-        if let bundleID = client.iconBundleIdentifier,
-           let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-        {
-            return NSWorkspace.shared.icon(forFile: appURL.path)
-        }
-
-        if let pid = client.iconPID,
-           let runningApp = NSRunningApplication(processIdentifier: pid),
-           let icon = runningApp.icon
-        {
-            return icon
-        }
-
-        let symbolName = client.isSystemService ? "waveform.circle.fill" : "app.fill"
-        return NSImage(systemSymbolName: symbolName, accessibilityDescription: client.displayName)
-            ?? NSImage(size: NSSize(width: 24, height: 24))
-    }
-
     var menuBarAccessibilityDescription: String {
-        if isAnotherAppUsingMic {
-            let names = activeClients.map(\.displayName).joined(separator: ", ")
-            return "ConstantMic — Microphone in use by \(names)"
+        let state = switch keepAliveState {
+        case .active(let device): "On, \(device.name) is ready"
+        case .connecting(let device): "On, connecting to \(device.name)"
+        case .waitingForDevice: "On, waiting for the microphone"
+        case .retrying(let deviceName, _, _): "On, reconnecting to \(deviceName)"
+        case .pausedForSleepOrLock: "Paused while locked"
+        case .pausedNotSystemDefault(let device): "Paused, \(device.name) isn’t the system default"
+        case .permissionRequired: "Microphone access needed"
+        case .disabled: "Off"
         }
-        switch keepAliveState {
-        case .active(let device):
-            return "ConstantMic — Keeping \(device.name) warm"
-        case .connecting(let device):
-            return "ConstantMic — Connecting to \(device.name)"
-        case .waitingForDevice:
-            return "ConstantMic — Waiting for microphone"
-        case .retrying(let deviceName, _, _):
-            return "ConstantMic — Waiting to reconnect to \(deviceName)"
-        case .pausedForSleepOrLock:
-            return "ConstantMic — Paused while Mac is locked"
-        case .permissionRequired:
-            return "ConstantMic — Microphone permission required"
-        case .disabled:
-            return "ConstantMic — Disabled"
-        }
+        return "ConstantMic: \(state)"
     }
 }
