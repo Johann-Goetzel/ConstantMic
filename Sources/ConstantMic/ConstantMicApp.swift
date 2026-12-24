@@ -12,6 +12,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusBarController = StatusBarController(appState: appState)
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        statusBarController?.openPopover()
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         statusBarController?.stop()
         statusBarController = nil

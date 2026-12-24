@@ -31,6 +31,7 @@ public enum KeepAliveState: Equatable, Sendable {
     case disabled
     case permissionRequired(MicrophoneAuthorizationStatus)
     case pausedForSleepOrLock
+    case pausedNotSystemDefault(device: AudioDeviceInfo)
     case waitingForDevice(reason: String)
     case connecting(device: AudioDeviceInfo)
     case active(device: AudioDeviceInfo)
@@ -220,6 +221,14 @@ public final class MicKeepAliveEngine {
         }
     }
 
+    /// Keeps the mic ready only while it is the system default input, and resumes when it becomes that again.
+    public var pauseWhenNotSystemDefault: Bool = false {
+        didSet {
+            guard oldValue != pauseWhenNotSystemDefault else { return }
+            reconcile()
+        }
+    }
+
     private let streamHandle = CoreAudioStreamHandle()
     private let listenerQueue = DispatchQueue(label: "com.constantmic.hal-listeners", qos: .utility)
 
@@ -331,7 +340,8 @@ public final class MicKeepAliveEngine {
         let selection = DeviceSelectionPolicy.select(
             from: availableDevices,
             mode: selectionMode,
-            preferredUID: preferredDeviceUID
+            preferredUID: preferredDeviceUID,
+            onlySystemDefault: pauseWhenNotSystemDefault
         )
 
         switch selection {
@@ -358,13 +368,17 @@ public final class MicKeepAliveEngine {
 
         case .waitingForContinuity:
             teardownActiveStream()
-            state = .waitingForDevice(reason: "Waiting for Continuity iPhone microphone…")
+            state = .waitingForDevice(reason: "macOS doesn’t offer your iPhone’s mic. If you tapped Disconnect on the iPhone, plug it into this Mac once.")
 
         case .skippedBluetooth(let bluetoothDevice):
             teardownActiveStream()
             state = .waitingForDevice(
                 reason: "Skipped \(bluetoothDevice.name) to preserve Bluetooth audio quality"
             )
+
+        case .notSystemDefault(let device):
+            teardownActiveStream()
+            state = .pausedNotSystemDefault(device: device)
 
         case .deviceUnavailable:
             teardownActiveStream()

@@ -69,6 +69,16 @@ public enum AudioTransportType: Hashable, Sendable {
         }
     }
 
+    /// Software devices, such as BlackHole or a meeting app's sound device. They have no hardware to keep awake.
+    public var isSoftware: Bool {
+        switch self {
+        case .virtual, .aggregate:
+            return true
+        default:
+            return false
+        }
+    }
+
     public var displayName: String {
         switch self {
         case .continuityWired:

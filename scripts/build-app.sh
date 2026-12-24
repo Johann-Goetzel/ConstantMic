@@ -80,6 +80,11 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$EXECUTABLE" "$MACOS_DIR/$APP_NAME"
 chmod +x "$MACOS_DIR/$APP_NAME"
 
+# SwiftPM records the minimum macOS version as the SDK version. macOS then runs the app in a
+# compatibility mode with an outdated look and wrong popover margins. Record the real SDK.
+vtool -set-build-version macos 14.2 "$(xcrun --sdk macosx --show-sdk-version)" -replace \
+  -output "$MACOS_DIR/$APP_NAME" "$MACOS_DIR/$APP_NAME" 2>/dev/null
+
 echo "==> Generating app icon..."
 swift "$ROOT_DIR/scripts/generate-icon.swift" "$RESOURCES_DIR/AppIcon.icns"
 
